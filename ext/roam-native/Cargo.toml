@@ -1,0 +1,19 @@
+[package]
+name = "roam-native"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+nsh-core = "=0.11.1"
+roam-core.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+zip.workspace = true
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }

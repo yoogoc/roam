@@ -1,5 +1,5 @@
 //! SharePoint credential selection and certificate assertions. Certificate
-//! parsing and signing are called from Tokio's blocking pool, never from GPUI.
+//! parsing and signing are called from Tokio's blocking pool, away from the UI thread.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use opendal::{Error, ErrorKind, Result};

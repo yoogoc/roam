@@ -648,8 +648,7 @@ mod tests {
         }
     }
 
-    /// The hints and placeholders share a rule with the input placeholders: no
-    /// newlines, because gpui-component aborts the process on a multi-line one.
+    /// Keep connection hints and placeholders on a single line.
     #[test]
     fn no_field_text_contains_a_newline() {
         for service in SERVICES {

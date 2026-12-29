@@ -4,15 +4,13 @@
 use crate::Profile;
 use base64::Engine;
 use opendal::{raw::*, *};
-use russh::{
-    client,
-    keys::{HashAlg, PublicKeyOrCertificate, ssh_key::PublicKey},
-};
+use russh::{client, keys::PublicKeyOrCertificate};
 use russh_sftp::{
     client::{RawSftpSession, error::Error as SftpError},
     protocol::{FileAttributes, OpenFlags, Packet, StatusCode},
 };
 use serde::{Deserialize, Serialize};
+use ssh_key::{HashAlg, PublicKey};
 use std::{
     collections::VecDeque,
     sync::{

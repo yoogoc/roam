@@ -4,6 +4,9 @@ Select a file and press **Space**. Parsing and decoding run in background worker
 for local and remote connections alike. Moving the selection discards stale
 results; no preview edits the original file.
 
+Directories and archives show a tree. Expand folders to navigate the
+preview and select ZIP members to download.
+
 | Files | Preview |
 | --- | --- |
 | CSV, TSV | DuckDB data grid with inferred field names and types |
@@ -24,6 +27,22 @@ results; no preview edits the original file.
 | MP3, WAV, FLAC, OGG, M4A | Play/pause, replay, seek ±10 seconds, position, duration and audio metadata |
 | MP4, MOV, WEBM, MKV | First frame, duration, resolution and codecs |
 | Markdown, text, source code | Existing rendered Markdown or plain text preview |
+
+In a ZIP preview, use the download button beside any file or folder and
+choose a destination directory. Individual files are extracted directly;
+folders preserve their complete hierarchy and empty directories, and appear as
+one expandable group in the transfer window. Downloading a folder reads the
+full index, including children beyond the 2,000-entry preview limit. Existing
+names receive a free copy name. Downloads support progress, cancellation and
+retry, and publish files only after size and CRC verification.
+
+ZIP extraction supports **Stored and Deflate** entries in ZIP/ZIP64 archives,
+using ranged reads for the selected local headers and compressed data. It does
+not fetch the entire archive. Encrypted entries, symbolic links, unsupported
+compression methods, unsafe paths and conflicting output names are rejected
+before queueing. Extraction reads at most 64 MiB of central-directory metadata
+and supports up to 100,000 selected entries; exceeding a limit fails explicitly
+rather than silently omitting files. Other archive previews remain read-only.
 
 The data grid shows **200 rows per page**, supports horizontal scrolling and
 typed column sorting, and switches between sheets or tables. A preview samples
@@ -70,24 +89,14 @@ Private temporary directories hold staged table and video files and are removed
 when the preview is released. SVG external image references and XML DTDs are
 not loaded. Unsupported, encrypted and damaged files show a readable error.
 
-Run the native preview harness with any supported file to inspect actual
-platform text/image rendering:
+Run the desktop sample from the project root with `./desktop run Preview.tsx`.
+To inspect a local folder, use `ROAM_ROOT=/path/to/folder ./desktop`.
 
 ```sh
-cargo run -p roam-ui --example preview_panel -- /absolute/path/to/file
+cargo test --locked -p roam-core --test zip_ranges
 ```
 
-To verify S3 ZIP range requests locally without cloud credentials (Postman CLI
-1.70+), start the committed HTTP simulation, then run the integration test in
-another terminal:
-
-```sh
-postman simulation run postman/simulations/s3-zip.sim.yaml --port 4900 --no-history --output ndjson
-ROAM_ZIP_S3_ENDPOINT=http://127.0.0.1:4900/s3 cargo test -p roam-core --test zip_ranges -- --nocapture
-```
-
-The fixtures model 64 MiB ZIP and 5 GiB ZIP64 objects without allocating their
-payloads. The server rejects missing ranges, payload reads and missing ETag
-conditions. The test also covers replacement (HTTP 412) and short responses.
-This verifies the real OpenDAL S3 HTTP path against the local model; it does not
-validate credentials, signatures or permissions against a live S3 account.
+These tests start a temporary HTTP server on loopback and use the OpenDAL
+S3 client to read virtual 64 MiB ZIP and 5 GiB ZIP64 objects. The server
+checks range boundaries and ETags. The tests also cover short reads,
+invalid checksums, empty folders and selective extraction.

@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import tomllib
 
@@ -24,11 +23,11 @@ def workspace_version(root):
     return validate_version(manifest["workspace"]["package"]["version"])
 
 
-def set_version(root, version, build_number=0):
-    """Update inherited workspace versions and macOS metadata, preserving dependencies."""
+def set_version(root, version, build_number=0, public_key=""):
+    """Keep the Rust workspace, local NSH modules and app on one version."""
     validate_version(version)
-    if not 0 <= build_number < 99_990_000:
-        raise ValueError("build number is outside the macOS bundle version range")
+    if not 0 <= build_number <= 0xffffffff:
+        raise ValueError("build number is outside the NSH build number range")
     manifest_path = root / "Cargo.toml"
     manifest_text = manifest_path.read_text(encoding="utf-8")
     manifest = tomllib.loads(manifest_text)
@@ -79,21 +78,29 @@ def set_version(root, version, build_number=0):
     if count != 1:
         raise ValueError("cannot find workspace.package.version")
     new_manifest_text = manifest_text[:section.start()] + new_section + manifest_text[section.end():]
-    # Validate both complete documents before either file is written.
+    # Validate all release files before writing any of them.
     tomllib.loads(new_manifest_text)
     tomllib.loads(new_lock_text)
-    # Apple requires numeric bundle versions. Keep the full SemVer in the app
-    # and a custom plist key, with the CI run encoded as a 4.2.2-digit number.
-    plist = plistlib.dumps({
-        "CFBundleShortVersionString": version.split("-")[0],
-        "CFBundleVersion": f"{1 + build_number // 10000}.{build_number // 100 % 100}.{build_number % 100}",
-        "RoamVersion": version,
-    })
-    plist_path = root / "assets" / "packaging" / "Info.plist"
-    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    app_path = root / "nsh.json"
+    app = json.loads(app_path.read_text(encoding="utf-8"))
+    if app["version"] != old_version:
+        raise ValueError("nsh.json and the workspace have different versions")
+    nsh_lock_path = root / "nsh.lock"
+    nsh_lock = json.loads(nsh_lock_path.read_text(encoding="utf-8"))
+    for package in nsh_lock["packages"]:
+        if "path" in package and package["name"] in members:
+            if package["version"] != old_version:
+                raise ValueError(f"inconsistent nsh.lock version for {package['name']}")
+            package["version"] = version
+    app["version"] = version
+    if public_key.strip():
+        app["updater"]["publicKey"] = public_key.strip()
+    if build_number:
+        app["build"] = build_number
     manifest_path.write_text(new_manifest_text, encoding="utf-8")
     lock_path.write_text(new_lock_text, encoding="utf-8")
-    plist_path.write_bytes(plist)
+    nsh_lock_path.write_text(json.dumps(nsh_lock, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    app_path.write_text(json.dumps(app, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def release_plan(version, event, ref, run_number):
@@ -127,45 +134,17 @@ def release_plan(version, event, ref, run_number):
     }
 
 
-def deb_config(root, target):
-    """Use Debian's prerelease ordering while retaining SemVer in the binary."""
-    if target not in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
-        raise ValueError("Debian packaging requires a supported Linux target")
-    manifest_path = root / "crates/roam/Cargo.toml"
-    package = tomllib.loads(manifest_path.read_text(encoding="utf-8"))["package"]
-    config = package["metadata"]["packager"]
-    config["name"] = package["name"]
-    config["version"] = workspace_version(root).replace("-dev.", "~dev.")
-    config["target-triple"] = target
-    output = str((root / "target" / target / "release").resolve())
-    config["out-dir"] = output
-    config["binaries-dir"] = output
-    config["icons"] = [str((manifest_path.parent / icon).resolve()) for icon in config["icons"]]
-    macos = config.get("macos", {})
-    if "info-plist-path" in macos:
-        macos["info-plist-path"] = str((manifest_path.parent / macos["info-plist-path"]).resolve())
-    return config
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("set", help="set the next development target or formal release version").add_argument("version")
     commands.add_parser("prepare", help="generate and apply the version for a GitHub Actions run")
-    deb = commands.add_parser("deb-config", help="write a Debian-specific cargo-packager configuration")
-    deb.add_argument("--target", required=True)
-    deb.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.command == "set":
-            set_version(args.root, args.version, int(os.environ.get("GITHUB_RUN_NUMBER", "0")))
+            set_version(args.root, args.version, int(os.environ.get("GITHUB_RUN_NUMBER", "0")), os.environ.get("NSH_UPDATE_PUBLIC_KEY", ""))
             print(f"Workspace version: {args.version}")
-        elif args.command == "deb-config":
-            config = deb_config(args.root, args.target)
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-            print(f"Debian package version: {config['version']}")
         else:
             plan = release_plan(
                 workspace_version(args.root),
@@ -173,7 +152,7 @@ def main():
                 os.environ.get("GITHUB_REF", ""),
                 os.environ.get("GITHUB_RUN_NUMBER", ""),
             )
-            set_version(args.root, plan["version"], int(os.environ.get("GITHUB_RUN_NUMBER", "0")))
+            set_version(args.root, plan["version"], int(os.environ.get("GITHUB_RUN_NUMBER", "0")), os.environ.get("NSH_UPDATE_PUBLIC_KEY", ""))
             if output := os.environ.get("GITHUB_OUTPUT"):
                 with Path(output).open("a", encoding="utf-8") as file:
                     for key, value in plan.items():

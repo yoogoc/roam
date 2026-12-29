@@ -13,6 +13,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: 2
+  NSH_UPDATE_PUBLIC_KEY: ${{ vars.NSH_UPDATE_PUBLIC_KEY }}
 
 jobs:
   prepare:
@@ -41,176 +42,106 @@ jobs:
 
   package:
     needs: [prepare, checks]
-    name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    # Development builds tolerate unverified packaging targets. Formal
-    # releases require every target; shared lint/build/tests must always pass.
-    continue-on-error: ${{ needs.prepare.outputs.prerelease == 'true' && matrix.unproven }}
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Built, mounted and launched on this machine. See docs/PACKAGING.md.
-          - name: macos-arm64
-            runner: xcode-27
-            target: aarch64-apple-darwin
-            formats: app,dmg
-            unproven: false
-
-          # Cross-compiled on the same arm64 runner rather than asking for an
-          # Intel one: the macOS SDK produces both, and the Intel runners are
-          # on their way out.
-          - name: macos-amd64
-            runner: xcode-27
-            target: x86_64-apple-darwin
-            formats: app,dmg
-            unproven: false
-
-          - name: linux-amd64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            formats: deb,appimage
-            unproven: true
-
-          - name: linux-arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            formats: deb,appimage
-            unproven: true
-
-          # nsis rather than wix: cargo-packager downloads NSIS itself, while
-          # WiX wants a separate toolset installed first.
-          - name: windows-amd64
-            runner: windows-2022
-            target: x86_64-pc-windows-msvc
-            formats: nsis
-            unproven: true
-
-          - name: windows-arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            formats: nsis
-            unproven: true
-
+          - {name: macos-arm64, runner: xcode-27, platform: macos, arch: arm64, target: aarch64-apple-darwin}
+          - {name: macos-amd64, runner: xcode-27, platform: macos, arch: x86_64, target: x86_64-apple-darwin}
+          - {name: linux-amd64, runner: ubuntu-24.04, platform: linux, arch: x86_64, target: x86_64-unknown-linux-gnu}
+          - {name: linux-arm64, runner: ubuntu-24.04-arm, platform: linux, arch: aarch64, target: aarch64-unknown-linux-gnu}
+          - {name: windows-amd64, runner: windows-2022, platform: windows, arch: x86_64, target: x86_64-pc-windows-msvc}
+          - {name: windows-arm64, runner: windows-11-arm, platform: windows, arch: aarch64, target: aarch64-pc-windows-msvc}
+    env:
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
-      - name: Select macOS SDK 27.0
-        if: runner.os == 'macOS'
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
-        run: |
-          xcodebuild -version
-          test "$(xcrun --sdk macosx27.0 --show-sdk-version)" = "27.0"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          echo "SDKROOT=$(xcrun --sdk macosx27.0 --show-sdk-path)" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Apply release version
-        shell: bash
-        env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: python scripts/release.py set "$RELEASE_VERSION"
-
-      - name: Validate updater signing configuration
-        shell: bash
-        env:
-          RELEASE_PUBLISH: ${{ needs.prepare.outputs.publish }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.ROAM_UPDATE_PRIVATE_KEY }}
-        run: |
-          if [ "$RELEASE_PUBLISH" = "true" ] && [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ]; then
-            echo "::error::Configure ROAM_UPDATE_PRIVATE_KEY before publishing signed updates."
-            exit 1
-          fi
-          test -s assets/packaging/update-public-key
-
-      # Use the stable Rust toolchain for each packaging target.
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-
       - uses: Swatinem/rust-cache@v2
         with:
-          # Six jobs on one key would evict each other every run.
-          key: ${{ matrix.name }}${{ runner.os == 'macOS' && '-sdk27.0' || '' }}
-
-      # The same list CI builds with -- X11, Wayland, Vulkan, fonts, ALSA.
-      - name: Linux build dependencies
-        if: startsWith(matrix.runner, 'ubuntu')
+          key: ${{ matrix.name }}
+      - name: Install NSH
+        run: python scripts/setup_nsh.py
+      - name: Linux build tools
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libssl-dev \
-            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libasound2-dev libfontconfig1-dev libfreetype6-dev \
-            libgbm-dev libvulkan-dev
-
-      # `cargo install` rather than a prebuilt-binary action: cargo-packager is
-      # not in taiki-e/install-action's tool list, so that route would simply
-      # fail. The cache above covers the rebuild after the first run.
-      - name: Install cargo-packager
-        run: cargo install cargo-packager --version 0.11.8 --locked
-
-      # Build explicitly rather than through a packager hook. Hooks run under
-      # `sh` on Unix and `cmd.exe` on Windows, so no single hook string can
-      # expand `--target` on both.
-      - name: Build
-        run: cargo build --locked --release -p roam --target ${{ matrix.target }}
-
-      - name: Check Windows application resources
-        if: runner.os == 'Windows'
-        run: python scripts/check_windows_binary.py target/${{ matrix.target }}/release/roam.exe
-
-      - name: Package
-        if: runner.os != 'Linux'
+          sudo apt-get install -y pkg-config libssl-dev libgtk-4-dev libadwaita-1-dev libasound2-dev libwebkitgtk-6.0-dev
+      - name: Package Roam
         shell: bash
-        env:
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.ROAM_UPDATE_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.ROAM_UPDATE_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ]; then unset CARGO_PACKAGER_SIGN_PRIVATE_KEY CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD; fi
-          cargo packager -p roam --release --target ${{ matrix.target }} --formats ${{ matrix.formats }}
-
-      - name: Package Linux
-        if: runner.os == 'Linux'
+          set -euo pipefail
+          python scripts/release.py set "$APP_VERSION"
+          mkdir -p artifacts
+          case "$PLATFORM" in
+            macos)
+              nsh package --target macos --arch "$ARCH" --sign - --out artifacts
+              codesign --verify --deep --strict artifacts/Roam.app
+              hdiutil create -fs HFS+ -volname Roam -srcfolder artifacts/Roam.app "artifacts/Roam-$APP_VERSION-macos-$ARCH.dmg"
+              ;;
+            windows)
+              nsh package --target windows --out artifacts
+              if [[ -f artifacts/Roam-setup.exe ]]; then
+                mv artifacts/Roam-setup.exe "artifacts/Roam-$APP_VERSION-windows-$ARCH-setup.exe"
+              fi
+              ;;
+            linux)
+              nsh package --target linux --format deb --out artifacts
+              ;;
+          esac
+      - name: Verify the packaged app and update source
         shell: bash
-        env:
-          PACKAGE_TARGET: ${{ matrix.target }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.ROAM_UPDATE_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.ROAM_UPDATE_PRIVATE_KEY_PASSWORD }}
-          # linuxdeploy needs this on runners without FUSE.
-          APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
-          if [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ]; then unset CARGO_PACKAGER_SIGN_PRIVATE_KEY CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD; fi
-          python scripts/release.py deb-config --target "$PACKAGE_TARGET" --output target/release-deb.json
-          DEB_CONFIG=$(cat target/release-deb.json)
-          cargo packager --config "$DEB_CONFIG" --formats deb
-          cargo packager -p roam --release --target "$PACKAGE_TARGET" --formats appimage
-
-      - name: Give signed macOS archives unique release names
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_PUBLISH: ${{ needs.prepare.outputs.publish }}
-        run: |
-          UPDATE_FLAGS=()
-          if [ "$RELEASE_PUBLISH" != "true" ]; then UPDATE_FLAGS+=(--unsigned); fi
-          python scripts/updates.py stage-macos --directory "target/${{ matrix.target }}/release" --platform "${{ matrix.name }}" --version "$RELEASE_VERSION" "${UPDATE_FLAGS[@]}"
-
+          python - <<'PY'
+          import json, os, tarfile, zipfile
+          from pathlib import Path
+          arch = os.environ["ARCH"].replace("arm64", "aarch64")
+          platform = os.environ["PLATFORM"]
+          name = f"Roam-{os.environ['APP_VERSION']}-{platform}-{arch}"
+          prefix = "Roam.app/Contents/Resources/" if platform == "macos" else "Roam/"
+          binary = "Roam.app/Contents/MacOS/Roam" if platform == "macos" else "Roam/Roam"
+          assets = prefix + "nsh/assets/"
+          metadata = assets + "nsh-updater.json"
+          if platform == "windows":
+              with zipfile.ZipFile(Path("artifacts", name + ".zip")) as archive:
+                  updater = json.loads(archive.read(metadata))
+                  executable = archive.getinfo(binary + ".exe")
+                  if not executable.file_size:
+                      raise SystemExit("Empty app in Windows archive")
+                  helpers = [n for n in archive.namelist() if n.startswith(assets) and n.lower().endswith(".exe")]
+          else:
+              with tarfile.open(Path("artifacts", name + ".tar.gz")) as archive:
+                  updater = json.load(archive.extractfile(metadata))
+                  executable = archive.getmember(binary)
+                  if not executable.isfile() or not executable.size or not executable.mode & 0o111:
+                      raise SystemExit("Missing executable app in update archive")
+                  helpers = [f.name for f in archive.getmembers()
+                             if f.name.startswith(assets) and f.isfile() and f.mode & 0o111]
+          if helpers:
+              raise SystemExit(f"Unexpected executables in NSH assets: {helpers}")
+          app = json.loads(Path("nsh.json").read_text(encoding="utf-8"))
+          expected = {"version": os.environ["APP_VERSION"], "id": app["id"], **app["updater"]}
+          if any(updater.get(key) != value for key, value in expected.items()):
+              raise SystemExit("Packaged NSH updater configuration differs from nsh.json")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: roam-${{ matrix.name }}
-          # The version is applied to Cargo before building and packaging.
           path: |
-            target/${{ matrix.target }}/release/*.dmg
-            target/${{ matrix.target }}/release/*.deb
-            target/${{ matrix.target }}/release/*.AppImage
-            target/${{ matrix.target }}/release/*-setup.exe
-            target/${{ matrix.target }}/release/*.msi
-            target/${{ matrix.target }}/release/*.app.tar.gz
-            target/${{ matrix.target }}/release/*.sig
+            artifacts/Roam-*.tar.gz
+            artifacts/Roam-*.zip
+            artifacts/*.dmg
+            artifacts/*.deb
+            artifacts/*-setup.exe
           if-no-files-found: error
 
   release:
@@ -247,30 +178,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: update-manifest
-      - name: Install cargo-packager signer
-        run: cargo install cargo-packager --version 0.11.8 --locked
-
+      - name: Install NSH
+        run: python scripts/setup_nsh.py
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-
-      - name: Build and sign update manifest
+          merge-multiple: true
+      - name: Sign the NSH update manifest
         env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.ROAM_UPDATE_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.ROAM_UPDATE_PRIVATE_KEY_PASSWORD }}
+          NSH_UPDATE_SECRET_KEY: ${{ secrets.NSH_UPDATE_SECRET_KEY }}
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         shell: bash
         run: |
-          UPDATE_FLAGS=()
-          if [ "$RELEASE_PRERELEASE" = "true" ]; then UPDATE_FLAGS+=(--allow-missing); fi
-          python scripts/updates.py manifest --artifacts artifacts --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --output artifacts/update.json "${UPDATE_FLAGS[@]}"
-          cargo packager signer sign artifacts/update.json
-          cargo run --locked -p roam-updater --bin verify-update -- artifacts
+          set -euo pipefail
+          : "${NSH_UPDATE_PUBLIC_KEY:?Configure NSH_UPDATE_PUBLIC_KEY}"
+          : "${NSH_UPDATE_SECRET_KEY:?Configure NSH_UPDATE_SECRET_KEY}"
+          python scripts/release.py set "$APP_VERSION"
+          umask 077
+          key="$RUNNER_TEMP/roam-update.secret"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$NSH_UPDATE_SECRET_KEY" > "$key"
+          nsh update-manifest artifacts/Roam-*.tar.gz artifacts/Roam-*.zip \
+            --key "$key" --out artifacts \
+            --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
+          test -s artifacts/latest.json
+          test -s artifacts/latest.json.sig
 
       - name: Record build provenance and available packages
         env:
@@ -295,7 +228,7 @@ jobs:
               f'Checks and packaging: [workflow run]({url})',
               "", "Available packages:",
           ]
-          lines.extend(f"- `{path.name}` ({path.parent.name.removeprefix('roam-')})" for path in packages)
+          lines.extend(f"- `{path.name}`" for path in packages)
           Path("release-notes.md").write_text("\n\n".join(lines) + "\n", encoding="utf-8")
           PY
 

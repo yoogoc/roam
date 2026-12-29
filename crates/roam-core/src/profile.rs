@@ -96,6 +96,9 @@ impl Profile {
             crate::nfs::NfsConfig::from_profile(self)?;
         }
         if self.scheme().eq_ignore_ascii_case("sftp") {
+            #[cfg(not(feature = "sftp"))]
+            return Err(Error::Config("此版本暂不支持 SFTP".into()));
+            #[cfg(feature = "sftp")]
             crate::sftp::SftpConfig::from_profile(self)?;
         }
         if self.scheme() == "sharepoint" {
@@ -293,8 +296,14 @@ impl ProfileStore {
             }
         };
 
-        let parsed: ProfilesFile = toml::from_str(&text)
-            .map_err(|e| Error::Config(format!("解析 {} 失败: {e}", self.path.display())))?;
+        Self::parse(&text)
+            .map_err(|e| Error::Config(format!("解析 {} 失败: {e}", self.path.display())))
+    }
+
+    /// Decode the same file format from an in-memory document (e.g. a mobile picker).
+    /// Parser diagnostics can include credentials. Do not display them for imports.
+    pub fn parse(text: &str) -> std::result::Result<Vec<Profile>, toml::de::Error> {
+        let parsed: ProfilesFile = toml::from_str(text)?;
 
         // Deliberately *not* validated here. A half-configured connection should
         // still appear in the sidebar and explain itself when clicked — the

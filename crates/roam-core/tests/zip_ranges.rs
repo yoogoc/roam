@@ -1,26 +1,11 @@
-//! Run over real HTTP via the committed Postman simulation:
-//! postman simulation run postman/simulations/s3-zip.sim.yaml --port 4900 --no-history --output ndjson
-//! ROAM_ZIP_S3_ENDPOINT=http://127.0.0.1:4900/s3 cargo test -p roam-core --test zip_ranges -- --nocapture
-//! No credentials or data from a real account are used.
-use roam_core::{Profile, Rt, Vfs};
+//! Exercise the OpenDAL S3 client over HTTP without external services.
+#[path = "fixtures/zip_http.rs"]
+mod zip_http;
+use roam_core::Rt;
 
 #[tokio::test]
 async fn s3_zip_preview_uses_only_conditional_metadata_ranges() {
-    let Ok(endpoint) = std::env::var("ROAM_ZIP_S3_ENDPOINT") else {
-        eprintln!("skipping: ROAM_ZIP_S3_ENDPOINT is not set; see test module instructions");
-        return;
-    };
-    let mut profile = Profile::new("zip-fixture", "S3 ZIP fixture", "s3://bucket/");
-    for (key, value) in [
-        ("endpoint", endpoint.as_str()),
-        ("region", "us-east-1"),
-        ("access_key_id", "fixture"),
-        ("secret_access_key", "fixture-secret"),
-        ("enable_virtual_host_style", "false"),
-    ] {
-        profile.options.insert(key.into(), value.into());
-    }
-    let vfs = Vfs::from_profile(Rt::from_current().unwrap(), &profile).unwrap();
+    let vfs = zip_http::vfs().await;
     // The mock rejects full GETs, missing If-Match and payload reads, and uses
     // a directory larger than the tail so a second ranged GET is mandatory.
     for name in ["large.zip", "zip64.zip", "zip64-extra.zip"] {
@@ -40,25 +25,7 @@ async fn s3_zip_preview_uses_only_conditional_metadata_ranges() {
 async fn s3_selected_zip_content_downloads_use_payload_ranges_and_etag_guards() {
     use roam_core::{TaskState, TransferEngine};
     use std::time::Duration;
-    let Ok(endpoint) = std::env::var("ROAM_ZIP_S3_ENDPOINT") else {
-        eprintln!("skipping: ROAM_ZIP_S3_ENDPOINT is not set");
-        return;
-    };
-    let mut profile = Profile::new(
-        "zip-extract-fixture",
-        "S3 ZIP extraction fixture",
-        "s3://bucket/",
-    );
-    for (key, value) in [
-        ("endpoint", endpoint.as_str()),
-        ("region", "us-east-1"),
-        ("access_key_id", "fixture"),
-        ("secret_access_key", "fixture-secret"),
-        ("enable_virtual_host_style", "false"),
-    ] {
-        profile.options.insert(key.into(), value.into());
-    }
-    let vfs = Vfs::from_profile(Rt::from_current().unwrap(), &profile).unwrap();
+    let vfs = zip_http::vfs().await;
     async fn wait(engine: &TransferEngine) {
         tokio::time::timeout(Duration::from_secs(10), async {
             while engine.is_active() {

@@ -1,6 +1,6 @@
 //! Backend-agnostic core for Roam.
 //!
-//! Nothing in this crate depends on `gpui`, so all of it is testable without a
+//! The storage layer is independent of the UI and can be tested without a
 //! window. Everything that talks to a storage backend goes through [`Vfs`], and
 //! everything that touches the tokio runtime goes through [`Rt`].
 
@@ -11,7 +11,9 @@ pub mod fmt;
 pub mod menu;
 pub mod model;
 mod nfs;
+#[cfg(feature = "sftp")]
 mod sftp;
+#[cfg(feature = "sftp")]
 pub use sftp::SftpHostKey;
 pub mod path;
 pub mod preview;

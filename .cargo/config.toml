@@ -1,0 +1,5 @@
+# NSH optimizes all third-party dependencies even for development hosts.
+# Skip C++ optimization for the bundled DuckDB build during development.
+[profile.dev.package.libduckdb-sys]
+opt-level = 0
+debug = false

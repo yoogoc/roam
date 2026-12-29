@@ -150,6 +150,9 @@ impl Vfs {
         // leaves its body state broken, and a timed-out request is never retried
         // at all, which is the opposite of what a retry layer is for.
         let op = if profile.scheme().eq_ignore_ascii_case("sftp") {
+            #[cfg(not(feature = "sftp"))]
+            return Err(Error::Config("此版本暂不支持 SFTP".into()));
+            #[cfg(feature = "sftp")]
             Operator::new(crate::sftp::SftpBuilder(
                 crate::sftp::SftpConfig::from_profile(profile)?,
             ))?
@@ -174,6 +177,7 @@ impl Vfs {
     }
 
     /// Probe a host key without sending the saved username/password.
+    #[cfg(feature = "sftp")]
     pub async fn check_sftp_host(rt: Rt, profile: Profile) -> Result<Option<crate::SftpHostKey>> {
         rt.spawn(crate::sftp::check_host(profile)).await
     }
@@ -706,8 +710,8 @@ impl Vfs {
     /// Used to plan a directory transfer, so the totals are known before any
     /// bytes move.
     /// Goes through `rt.spawn` like the other public methods: planning a
-    /// directory transfer happens on GPUI's executor, and awaiting the lister
-    /// there would panic with "there is no reactor running" (see `rt` rule 1).
+    /// directory transfer happens on the caller's executor, and awaiting the lister
+    /// there would panic with "there is no reactor running".
     pub fn list_recursive(
         &self,
         dir: &str,
@@ -803,9 +807,24 @@ impl Vfs {
     ) -> impl Future<Output = Result<crate::preview::TreePreview>> + Send + 'static {
         let op = self.inner.op.clone();
         let path = path.to_string();
-        self.inner
+        let job = self
+            .inner
             .rt
-            .spawn(crate::preview::zip_directory::read(op, path))
+            .handle()
+            .spawn(crate::preview::zip_directory::read(op, path));
+        // Dropping a JoinHandle detaches its task. Stop issuing ranges when
+        // the caller leaves a preview, including before its first poll.
+        struct Guard(tokio::task::AbortHandle);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.abort();
+            }
+        }
+        let guard = Guard(job.abort_handle());
+        async move {
+            let _guard = guard;
+            job.await.map_err(Error::from)?
+        }
     }
 
     /// Read at most `limit` bytes from the start of an object.
@@ -1128,7 +1147,7 @@ impl Listing {
 
     /// The next batch, or `None` once the directory is fully listed.
     ///
-    /// Awaitable from GPUI's executor: a tokio mpsc channel needs no reactor.
+    /// Awaitable from the caller's executor: a tokio mpsc channel needs no reactor.
     pub async fn next_batch(&mut self) -> Option<Result<Vec<DirEntry>>> {
         self.rx.recv().await
     }

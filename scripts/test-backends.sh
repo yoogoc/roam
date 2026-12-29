@@ -300,7 +300,6 @@ case "${1:-up}" in
         # S3 paging test alone uploads a thousand objects.
         if [ "$BACKEND" = "s3" ] || [ "$BACKEND" = "all" ]; then
             cargo test -p roam-core --test s3 -- --test-threads=1
-            cargo test -p roam-ui s3_tests
         fi
         if [ "$BACKEND" != "s3" ]; then
             cargo test -p roam-core --test backends -- --test-threads=1

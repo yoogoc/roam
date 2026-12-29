@@ -8,11 +8,17 @@ use std::collections::BTreeMap;
 
 use crate::{DirEntry, path};
 
+#[cfg(feature = "full-preview")]
 pub mod archives;
+#[cfg(feature = "full-preview")]
 pub mod documents;
+#[cfg(feature = "full-preview")]
 pub mod media;
+#[cfg(feature = "full-preview")]
 mod rtf;
+#[cfg(feature = "full-preview")]
 pub mod structured;
+#[cfg(feature = "full-preview")]
 pub mod tables;
 pub(crate) mod zip_directory;
 

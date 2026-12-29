@@ -1,18 +1,6 @@
-//! The tokio ↔ GPUI bridge.
-//!
-//! GPUI runs its own executor. OpenDAL's network-backed services run on reqwest
-//! and need a live tokio reactor, so polling an OpenDAL future directly on
-//! GPUI's executor panics with `there is no reactor running`.
-//!
-//! The bridge is [`Rt::spawn`]: the future runs on the tokio runtime, and the
-//! `JoinHandle` it returns is itself a `Future`, so it can be awaited from
-//! GPUI's executor. Every backend call goes through this one door.
-//!
-//! Three rules hold everywhere in this workspace:
-//!
-//! 1. An `Operator` is never awaited on a GPUI thread.
-//! 2. Nothing ever calls `Handle::block_on` from a GPUI thread — that deadlocks.
-//! 3. The UI layer holds a `Vfs`, never an `Operator`.
+//! Run OpenDAL operations on a Tokio runtime even when the caller uses a
+//! different executor. Await the handle returned by [`Rt::spawn`] without
+//! blocking the calling thread or polling network futures outside Tokio.
 
 use std::future::Future;
 use std::sync::OnceLock;
@@ -81,7 +69,7 @@ mod tests {
     fn spawned_work_is_awaitable_off_the_tokio_runtime() {
         let rt = Rt::new().unwrap();
 
-        // futures::executor::block_on stands in for GPUI's executor here: a
+        // futures::executor::block_on stands in for a UI executor here: a
         // foreign executor that knows nothing about tokio.
         let got = futures::executor::block_on(rt.spawn(async { Ok::<_, Error>(7u32) }));
         assert_eq!(got.unwrap(), 7);

@@ -1,0 +1,32 @@
+{
+  "name": "Roam",
+  "id": "dev.roam.Roam.desktop",
+  "version": "0.1.7",
+  "build": 1,
+  "dependencies": {
+    "nsh-opendal": {
+      "version": "0.0.2",
+      "features": [
+        "fs",
+        "memory",
+        "s3",
+        "webdav"
+      ]
+    },
+    "roam-native": {
+      "path": "ext/roam-native"
+    }
+  },
+  "icon": {
+    "macos": "assets/app-icon/icon-macos.png",
+    "windows": "assets/app-icon/icon-1024.png",
+    "linux": "assets/app-icon/icon-1024.png",
+    "ios": "assets/app-icon/icon-1024.png",
+    "android": "assets/app-icon/icon-1024.png",
+    "web": "assets/app-icon/icon-1024.png"
+  },
+  "nsh": "=0.11.1",
+  "updater": {
+    "github": "yoogoc/roam"
+  }
+}
