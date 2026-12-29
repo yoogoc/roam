@@ -222,7 +222,9 @@ jobs:
               raise SystemExit("Release asset names must be unique across platforms")
           channel = "Development build (pre-release)" if os.environ["RELEASE_PRERELEASE"] == "true" else "Formal release"
           url = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
-          lines = [
+          notes = Path("docs/releases", os.environ["RELEASE_VERSION"] + ".md")
+          lines = [notes.read_text(encoding="utf-8").strip()] if notes.is_file() else []
+          lines += [
               f'{channel}: **{os.environ["RELEASE_VERSION"]}**',
               f'Commit: `{os.environ["GITHUB_SHA"]}`',
               f'Checks and packaging: [workflow run]({url})',
