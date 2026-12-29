@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+NSH=${NSH:-nsh}
+if [ "$NSH" = nsh ] && [ -x .nsh/toolchain/bin/nsh ]; then NSH=.nsh/toolchain/bin/nsh; fi
+case "$("$NSH" --version)" in
+  "nsh 0.11.1"*) ;;
+  *) echo '需要 NSH 0.11.1，可用 NSH=/path/to/nsh ./desktop 指定版本' >&2; exit 1;;
+esac
+cargo build --locked --manifest-path engine/Cargo.toml
+if [ "$#" = 0 ]; then set -- run; fi
+exec "$NSH" "$@"

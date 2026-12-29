@@ -1,0 +1,3 @@
+# Use the project-local NSH toolchain for this desktop app only.
+[env]
+_.path = [".nsh/toolchain/bin"]

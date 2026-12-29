@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "nsh-opendal",
+      "version": "0.0.2",
+      "source": "crates.io",
+      "checksum": "sha256-0977782fd57469235232f3b22d0252985c5a591ecc3f8ec6e853e527d0d7970b",
+      "dir": "nsh-opendal/0.0.2",
+      "module": "nsh-opendal"
+    }
+  ]
+}
