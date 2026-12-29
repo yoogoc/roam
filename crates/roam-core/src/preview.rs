@@ -242,8 +242,18 @@ pub fn read_limit(kind: &PreviewKind) -> u64 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreePreview {
+    /// Text export, also useful for copying a directory structure.
     pub body: String,
+    /// Preorder rows for a native tree view, excluding the selected root.
+    pub entries: Vec<TreePreviewEntry>,
     pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePreviewEntry {
+    pub name: String,
+    pub depth: usize,
+    pub is_dir: bool,
 }
 
 #[derive(Default)]
@@ -283,7 +293,13 @@ fn slash_components(value: &str) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
-fn render_children(node: &TreeNode, prefix: &str, out: &mut String) {
+fn render_children(
+    node: &TreeNode,
+    prefix: &str,
+    out: &mut String,
+    entries: &mut Vec<TreePreviewEntry>,
+    depth: usize,
+) {
     let mut children: Vec<_> = node.children.iter().collect();
     children.sort_by(|(left_name, left), (right_name, right)| {
         right
@@ -296,6 +312,11 @@ fn render_children(node: &TreeNode, prefix: &str, out: &mut String) {
     let last_ix = children.len().saturating_sub(1);
     for (ix, (name, child)) in children.into_iter().enumerate() {
         let last = ix == last_ix;
+        entries.push(TreePreviewEntry {
+            name: name.clone(),
+            depth,
+            is_dir: child.directory,
+        });
         out.push_str(prefix);
         out.push_str(if last { "└── " } else { "├── " });
         out.push_str(name);
@@ -306,20 +327,25 @@ fn render_children(node: &TreeNode, prefix: &str, out: &mut String) {
 
         if child.directory {
             let next_prefix = format!("{prefix}{}", if last { "    " } else { "│   " });
-            render_children(child, &next_prefix, out);
+            render_children(child, &next_prefix, out, entries, depth + 1);
         }
     }
 }
 
 fn finish_tree(root_name: &str, root: TreeNode, truncated: bool) -> TreePreview {
     let mut body = format!("{}/\n", clean_component(root_name));
+    let mut entries = Vec::new();
     if root.children.is_empty() {
         body.push_str("└── （空）\n");
     } else {
-        render_children(&root, "", &mut body);
+        render_children(&root, "", &mut body, &mut entries, 0);
     }
 
-    TreePreview { body, truncated }
+    TreePreview {
+        body,
+        entries,
+        truncated,
+    }
 }
 
 /// Format entries below a selected directory as a compact tree.
@@ -576,6 +602,40 @@ mod tests {
             "sample.zip/\n├── docs/\n│   └── readme.txt\n└── root.txt\n"
         );
         assert!(!tree.truncated);
+    }
+
+    #[test]
+    fn tree_rows_preserve_names_and_match_the_sorted_hierarchy() {
+        let mut root = TreeNode::default();
+        root.insert(&["folder".into(), "├── actual name.json".into()], false);
+        root.insert(&["z.parquet".into()], false);
+        let tree = finish_tree("archive.zip", root, false);
+        assert_eq!(
+            tree.entries,
+            vec![
+                TreePreviewEntry {
+                    name: "folder".into(),
+                    depth: 0,
+                    is_dir: true
+                },
+                TreePreviewEntry {
+                    name: "├── actual name.json".into(),
+                    depth: 1,
+                    is_dir: false
+                },
+                TreePreviewEntry {
+                    name: "z.parquet".into(),
+                    depth: 0,
+                    is_dir: false
+                },
+            ]
+        );
+        assert!(!tree.entries.iter().any(|entry| entry.name == "archive.zip"));
+        assert!(
+            finish_tree("empty", TreeNode::default(), false)
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]

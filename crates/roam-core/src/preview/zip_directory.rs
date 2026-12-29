@@ -36,10 +36,11 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 }
 
 #[derive(Debug)]
-struct Directory {
-    offset: u64,
-    size: u64,
-    entries: u64,
+pub(crate) struct Directory {
+    pub(crate) offset: u64,
+    pub(crate) size: u64,
+    pub(crate) entries: u64,
+    pub(crate) base: u64,
 }
 
 impl Directory {
@@ -95,6 +96,7 @@ fn end_record(tail: &[u8], size: u64) -> std::result::Result<End, String> {
         return Err(MULTI_DISK.into());
     }
     let directory = Directory {
+        base: 0,
         entries: u64::from(u16_at(record, 10)),
         size: u64::from(u32_at(record, 12)),
         offset: u64::from(u32_at(record, 16)),
@@ -108,7 +110,8 @@ fn end_record(tail: &[u8], size: u64) -> std::result::Result<End, String> {
     let mut directory = directory.validate(position)?;
     // Central-directory offsets in prepended/self-extracting ZIPs can be
     // relative to the original ZIP rather than the containing object.
-    directory.offset = position - directory.size;
+    directory.base = position - directory.size - directory.offset;
+    directory.offset += directory.base;
     Ok(End::Classic(directory))
 }
 
@@ -129,6 +132,7 @@ fn zip64_record(bytes: &[u8], offset: u64, locator: u64) -> std::result::Result<
         return Err(MULTI_DISK.into());
     }
     Directory {
+        base: 0,
         entries: u64_at(bytes, 32),
         size: u64_at(bytes, 40),
         offset: u64_at(bytes, 48),
@@ -145,7 +149,7 @@ fn cached(tail: &[u8], size: u64, range: &Range<u64>) -> Option<Vec<u8>> {
     }
 }
 
-async fn read_range(
+pub(crate) async fn read_range(
     op: &Operator,
     path: &str,
     range: Range<u64>,
@@ -176,26 +180,49 @@ async fn read_range(
     Ok(bytes)
 }
 
-pub(crate) async fn read(op: Operator, path: String) -> Result<TreePreview> {
-    let meta = op.stat(&path).await?;
+pub(crate) async fn index(op: &Operator, path: &str) -> Result<Index> {
+    let meta = op.stat(path).await?;
     let size = meta.content_length();
     let etag = meta.etag().filter(|etag| {
         op.info().capability().read_with_if_match
             && !etag.starts_with("W/")
             && !etag.starts_with("w/")
     });
-    let tail = read_range(&op, &path, size.saturating_sub(TAIL_LIMIT)..size, etag).await?;
+    let tail = read_range(op, path, size.saturating_sub(TAIL_LIMIT)..size, etag).await?;
     let directory = match end_record(&tail, size).map_err(Error::Config)? {
         End::Classic(directory) => directory,
         End::Zip64 { offset, locator } => {
             let range = offset..offset + 56;
             let bytes = match cached(&tail, size, &range) {
                 Some(bytes) => bytes,
-                None => read_range(&op, &path, range, etag).await?,
+                None => read_range(op, path, range, etag).await?,
             };
             zip64_record(&bytes, offset, locator).map_err(Error::Config)?
         }
     };
+    Ok(Index {
+        directory,
+        size,
+        etag: etag.map(str::to_owned),
+        tail,
+    })
+}
+
+pub(crate) struct Index {
+    pub(crate) directory: Directory,
+    pub(crate) size: u64,
+    pub(crate) etag: Option<String>,
+    tail: Vec<u8>,
+}
+
+pub(crate) async fn read(op: Operator, path: String) -> Result<TreePreview> {
+    let Index {
+        directory,
+        size,
+        etag,
+        tail,
+    } = index(&op, &path).await?;
+    let etag = etag.as_deref();
     let range = directory.range();
     let bytes = match cached(&tail, size, &range) {
         Some(bytes) => bytes,
@@ -394,6 +421,7 @@ mod tests {
         assert!(!tree.body.contains("second.txt"));
         assert_eq!(
             Directory {
+                base: 0,
                 offset: 1,
                 size: u64::MAX - 1,
                 entries: 1
@@ -417,6 +445,7 @@ mod tests {
         assert!(from_bytes("broken.zip", &bytes).is_err());
         assert!(
             Directory {
+                base: 0,
                 offset: u64::MAX - 1,
                 size: 4,
                 entries: 0

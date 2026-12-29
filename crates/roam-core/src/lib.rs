@@ -23,6 +23,7 @@ mod sharepoint_auth;
 pub mod transfer;
 pub mod tree;
 pub mod vfs;
+pub mod zip_download;
 
 pub use cache::{CacheEntry, ListingCache};
 pub use error::{Error, Recovery, Result};

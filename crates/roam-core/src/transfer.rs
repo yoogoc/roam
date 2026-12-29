@@ -87,6 +87,13 @@ pub enum Transfer {
         local: PathBuf,
         size: Option<u64>,
     },
+    ZipDownload {
+        vfs: Vfs,
+        source: Arc<crate::zip_download::ZipSource>,
+        member: Arc<crate::zip_download::ZipMember>,
+        root: PathBuf,
+        local: PathBuf,
+    },
     Upload {
         vfs: Vfs,
         local: PathBuf,
@@ -120,7 +127,7 @@ pub enum Transfer {
 impl Transfer {
     pub fn operation(&self) -> Operation {
         match self {
-            Self::Download { .. } => Operation::Download,
+            Self::Download { .. } | Self::ZipDownload { .. } => Operation::Download,
             Self::Upload { .. } => Operation::Upload,
             Self::Copy { .. } | Self::CreateDir { .. } => Operation::Copy,
             Self::MoveDir { .. } => Operation::Move,
@@ -132,6 +139,7 @@ impl Transfer {
         match self {
             Self::CreateDir { path: dir, .. } => path::basename(dir).into(),
             Self::Download { remote, .. } => path::basename(remote).into(),
+            Self::ZipDownload { member, .. } => path::basename(&member.path).into(),
             Self::Upload { local, .. } => local
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -145,6 +153,7 @@ impl Transfer {
     fn known_size(&self) -> Option<u64> {
         match self {
             Self::CreateDir { .. } => Some(0),
+            Self::ZipDownload { member, .. } => Some(member.size),
             Self::Download { size, .. } | Self::Copy { size, .. } => *size,
             Self::Upload { local, .. } => std::fs::metadata(local).ok().map(|m| m.len()),
             // Summed from the flattened list, so the progress bar is honest from
@@ -434,6 +443,11 @@ impl TransferEngine {
             (Some(group), Transfer::Download { remote, .. }) => {
                 remote.strip_prefix(&group.root).unwrap_or(remote).into()
             }
+            (Some(group), Transfer::ZipDownload { member, .. }) => member
+                .path
+                .strip_prefix(&group.root)
+                .unwrap_or(&member.path)
+                .into(),
             _ => transfer.label(),
         };
 
@@ -788,6 +802,22 @@ impl TransferEngine {
 
 async fn run(transfer: &Transfer, progress: &Arc<TaskProgress>) -> Result<()> {
     match transfer {
+        Transfer::ZipDownload {
+            vfs,
+            source,
+            member,
+            root,
+            local,
+        } => {
+            vfs.download_zip_member(
+                source.clone(),
+                member.clone(),
+                root.clone(),
+                local.clone(),
+                progress.clone(),
+            )
+            .await
+        }
         Transfer::CreateDir { vfs, path } => {
             progress.check()?;
             vfs.create_dir(path).await

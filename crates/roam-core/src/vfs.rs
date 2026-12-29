@@ -763,6 +763,38 @@ impl Vfs {
         })
     }
 
+    /// Prepare complete ZIP file/folder extraction before queueing any writes.
+    /// Captures an immutable index/ETag and chooses a free local output name.
+    pub fn plan_zip_download(
+        &self,
+        archive: &str,
+        selection: &str,
+        directory: bool,
+        destination: PathBuf,
+    ) -> impl Future<Output = Result<Vec<crate::Transfer>>> + Send + 'static {
+        self.inner.rt.spawn(crate::zip_download::plan(
+            self.clone(),
+            self.inner.op.clone(),
+            archive.to_owned(),
+            selection.to_owned(),
+            directory,
+            destination,
+        ))
+    }
+
+    pub(crate) async fn download_zip_member(
+        &self,
+        source: Arc<crate::zip_download::ZipSource>,
+        member: Arc<crate::zip_download::ZipMember>,
+        root: PathBuf,
+        local: PathBuf,
+        progress: Arc<TaskProgress>,
+    ) -> Result<()> {
+        debug_assert!(tokio::runtime::Handle::try_current().is_ok());
+        crate::zip_download::download(self.inner.op.clone(), source, member, root, local, progress)
+            .await
+    }
+
     /// Preview a ZIP by reading its tail and central directory only. Archive
     /// size is unlimited; metadata reads and displayed entries are bounded.
     pub fn read_zip_tree(
