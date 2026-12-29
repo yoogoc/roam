@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    # The package workflow already calls this workflow for release tags.
+    tags-ignore: ["v*"]
   pull_request:
   workflow_call:
     inputs:
@@ -80,7 +82,7 @@ jobs:
 
   desktop:
     name: NSH desktop (macOS)
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::sync::Semaphore;
 
@@ -321,7 +321,7 @@ impl DownloadGroupHandle {
         } else {
             TaskState::Done
         };
-        let seconds = group.started.elapsed().as_secs_f64();
+        let bytes_per_sec = transfer_speed(done, group.started.elapsed(), running > 0);
         DownloadGroupSnapshot {
             task: TaskSnapshot {
                 id: group.id,
@@ -330,8 +330,7 @@ impl DownloadGroupHandle {
                 state,
                 done,
                 total: group.total,
-                bytes_per_sec: (running > 0 && seconds > 0.05)
-                    .then(|| (done as f64 / seconds) as u64),
+                bytes_per_sec,
                 retryable: failed > 0,
             },
             files: group.count,
@@ -372,6 +371,13 @@ pub struct TaskSnapshot {
     pub bytes_per_sec: Option<u64>,
     /// Whether [`TransferEngine::retry`] would do anything.
     pub retryable: bool,
+}
+
+fn transfer_speed(done: u64, elapsed: Duration, running: bool) -> Option<u64> {
+    if !running || elapsed <= Duration::from_millis(50) {
+        return None;
+    }
+    Some((done as f64 / elapsed.as_secs_f64()) as u64)
 }
 
 impl TaskSnapshot {
@@ -758,15 +764,9 @@ impl TransferEngine {
         let done = record.progress.lock().unwrap().done();
         let state = record.state.lock().unwrap().clone();
 
-        let bytes_per_sec = record
-            .started
-            .lock()
-            .unwrap()
-            .and_then(|started| {
-                let secs = started.elapsed().as_secs_f64();
-                (secs > 0.05).then(|| (done as f64 / secs) as u64)
-            })
-            .filter(|_| matches!(state, TaskState::Running));
+        let bytes_per_sec = record.started.lock().unwrap().and_then(|started| {
+            transfer_speed(done, started.elapsed(), matches!(state, TaskState::Running))
+        });
 
         TaskSnapshot {
             id: record.id,
@@ -1181,10 +1181,20 @@ mod tests {
         assert!(progress.check().unwrap_err().is_cancelled());
     }
 
+    #[test]
+    fn speed_requires_a_running_transfer_and_a_sufficient_sample() {
+        assert_eq!(transfer_speed(100, Duration::ZERO, true), None);
+        assert_eq!(transfer_speed(100, Duration::from_millis(50), true), None);
+        assert_eq!(transfer_speed(100, Duration::from_millis(250), false), None);
+        assert_eq!(
+            transfer_speed(100, Duration::from_millis(250), true),
+            Some(400)
+        );
+    }
+
     // ── engine integration ────────────────────────────────────────────────
 
     use crate::Vfs;
-    use std::time::Duration;
 
     fn fixture() -> (tempfile::TempDir, Vfs) {
         let dir = tempfile::tempdir().unwrap();
