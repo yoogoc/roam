@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     # The package workflow already calls this workflow for release tags.
+    branches: ["**"]
     tags-ignore: ["v*"]
   pull_request:
   workflow_call:
