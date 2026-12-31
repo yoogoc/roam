@@ -11,7 +11,7 @@
     },
     {
       "name": "roam-native",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "path": "ext/roam-native",
       "module": "roam-native"
     }
