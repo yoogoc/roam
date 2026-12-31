@@ -31,16 +31,18 @@ def main():
     asset, digest = ASSETS[target]
     windows = system == "windows"
     filename = f"nsh-{target}." + ("zip" if windows else "tar.gz")
-    url = f"https://api.github.com/repos/longbridge/nsh/releases/assets/{asset}"
+    url = f"https://github.com/longbridge/nsh/releases/download/v{VERSION}/{filename}"
     install = Path(".nsh/toolchain").resolve()
     install.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=install.parent) as work:
         archive = Path(work) / filename
-        subprocess.run(
-            ["curl", "-fsSL", "--connect-timeout", "15", "--max-time", "300", "--retry", "3",
-             "-H", "Accept: application/octet-stream", "-o", str(archive), url],
-            check=True,
-        )
+        # Hosted runners can exhaust the anonymous API quota on a shared IP.
+        # Both download routes must pass the same pinned digest before extraction.
+        curl = ["curl", "-fsSL", "--connect-timeout", "15", "--max-time", "300", "--retry", "3",
+                "-o", str(archive)]
+        if subprocess.run([*curl, url]).returncode:
+            api = f"https://api.github.com/repos/longbridge/nsh/releases/assets/{asset}"
+            subprocess.run([*curl, "-H", "Accept: application/octet-stream", api], check=True)
         with archive.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
                 raise SystemExit("NSH archive failed SHA-256 verification")
