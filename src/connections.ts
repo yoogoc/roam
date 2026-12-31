@@ -1,7 +1,7 @@
 import { Storage as Settings } from "nsh";
 import { Workspace } from "roam-native";
 import { OpenDAL } from "nsh-opendal";
-import { type Connection, type Backend, type Entry, type Preferences, defaults } from "./navigation";
+import { type Connection, type Backend, type Entry, type Preferences, defaults, sidebarWidth } from "./navigation";
 
 export type Spec = Pick<Connection, "name" | "id" | "kind" | "local">;
 export type Field = {
@@ -118,7 +118,17 @@ export async function preferences(init: Init): Promise<PreferencesFile> {
               .split("/")
               .every((v) => v && v !== "." && v !== ".."))),
     );
-    return { ...base, ...parsed, prefs: { ...defaults, ...parsed.prefs, pins } };
+    return {
+      ...base,
+      ...parsed,
+      prefs: {
+        ...defaults,
+        ...parsed.prefs,
+        pins,
+        sidebarWidth: sidebarWidth(parsed.prefs.sidebarWidth),
+        sidebarCompact: parsed.prefs.sidebarCompact === true,
+      },
+    };
   } catch {
     return base;
   }

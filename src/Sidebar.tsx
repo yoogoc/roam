@@ -1,6 +1,7 @@
 import { computed, effect, Image, List, type ListRef, Scroll, signal, Text, View } from "nsh";
+import { TitleBar } from "nsh/base";
 import { basename, key, rootOf, type Connection, type Navigation, type Place, type TreeRow } from "./navigation";
-import { Action, colors, Hint, Icon, logo, size } from "./ui";
+import { Action, colors, Hint, Icon, logo, serviceIcon, size, titleBarHeight } from "./ui";
 
 export type TransferSummary = { count: number; speed: number; fraction?: number };
 type ConnectionRows = {
@@ -34,12 +35,6 @@ const tone = {
   s3: "gold",
   webdav: "purple",
 } as const;
-const serviceIcon = (kind: Connection["kind"]) =>
-  kind === "fs"
-    ? ("fs" as const)
-    : kind === "webdav" || kind === "sftp" || kind === "nfs"
-      ? ("webdav" as const)
-      : ("s3" as const);
 const nameAt = (p: Place, c?: Connection) => basename(p.path) || c?.name || "失效位置";
 const fullName = (p: Place, c?: Connection) => (c?.name ?? "连接已失效") + " / " + p.path;
 
@@ -309,7 +304,7 @@ function Footer(p: SidebarProps) {
         hoverStyle={{ backgroundColor: colors().hover }}
       >
         <Progress progress={t()} />
-        <View class="gap-0.5">
+        <View class="flex-1 gap-0.5">
           <View class="flex-row items-center gap-2">
             <Text style={{ fontSize: 13, fontWeight: 550, color: colors().ink }}>传输任务</Text>
             <If when={t().count > 0}>
@@ -321,7 +316,7 @@ function Footer(p: SidebarProps) {
               </Text>
             </If>
           </View>
-          <Text style={{ fontSize: 11, color: colors().muted }}>
+          <Text style={{ fontSize: 11, color: colors().muted, numberOfLines: 1 }}>
             {t().count
               ? size(t().speed) + "/s" + (t().fraction == null ? "" : " · " + Math.round(t().fraction! * 100) + "%")
               : "暂无进行中的任务"}
@@ -350,23 +345,26 @@ export function Sidebar(p: SidebarProps) {
     if (viewport.size && !viewport.has(target)) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
   });
   return (
-    <View
-      testID="sidebar"
-      style={{
-        width: n.compact() ? 56 : 276,
-        backgroundColor: colors().bg,
-        borderRightWidth: 1,
-        borderColor: colors().line,
-      }}
-    >
+    <View testID="sidebar" class="flex-1" style={{ backgroundColor: colors().bg }}>
       <View class="flex-1 flex-col" style={{ display: n.compact() ? "none" : "flex" }}>
-        <View class="flex-row items-center justify-between pl-5 pr-3" style={{ height: 60 }}>
-          <View class="flex-row items-center gap-2">
-            <Image src={logo} style={{ width: 27, height: 27 }} />
-            <Text style={{ fontSize: 19, fontWeight: 700, letterSpacing: -0.6, color: colors().ink }}>Roam</Text>
+        <TitleBar testID="sidebar-title" style={{ height: titleBarHeight }}>
+          <View class="flex-row flex-1 items-center gap-1.5 px-3">
+            <Image src={logo} style={{ width: 20, height: 20 }} />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 15,
+                fontWeight: 650,
+                letterSpacing: -0.5,
+                color: colors().ink,
+                numberOfLines: 1,
+              }}
+            >
+              Roam
+            </Text>
+            <Action name="panel" label="收起侧边栏" press={n.toggleSidebar} />
           </View>
-          <Action name="panel" label="收起侧边栏" press={() => n.compact.set(true)} />
-        </View>
+        </TitleBar>
         <List
           each={visible()}
           keyExtractor={rowKey}
@@ -391,9 +389,11 @@ export function Sidebar(p: SidebarProps) {
         <Footer {...p} />
       </View>
       <If when={n.compact()}>
-        <View class="flex-1 items-center gap-3 py-4">
-          <Image src={logo} style={{ width: 27, height: 27 }} />
-          <Action name="reveal" label="展开侧边栏" press={() => n.compact.set(false)} />
+        <View
+          style={{ height: titleBarHeight, borderBottomWidth: 1, borderColor: colors().line }}
+          desktop={{ windowDrag: true }}
+        />
+        <View class="flex-1 items-center gap-3 py-4" style={{ borderRightWidth: 1, borderColor: colors().line }}>
           <Scroll class="flex-1">
             <Each of={n.connections()}>
               {(c) => (

@@ -1,5 +1,6 @@
 import { colorScheme, Image, Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
+import type { Backend } from "./navigation";
 
 const light = {
   bg: "#F5F8F8",
@@ -34,6 +35,7 @@ const dark = {
   folder: "#96ACBE",
 };
 export const colors = () => (colorScheme() === "dark" ? dark : light);
+export const titleBarHeight = 52;
 
 const shapes = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.5"/>',
@@ -65,6 +67,8 @@ const shapes = {
   file: '<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 14h6M9 17h4"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/>',
   right: '<path d="m9 6 6 6-6 6"/>',
+  left: '<path d="m15 6-6 6 6 6"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   back: '<path d="M20 12H4m6-6-6 6 6 6"/>',
   plus: '<path d="M4 12h16M12 4v16"/>',
@@ -78,6 +82,12 @@ const shapes = {
   refresh: '<path d="M20 9a8 8 0 1 0 0 6m0-12v6h-6"/>',
 };
 export type Glyph = keyof typeof shapes;
+export function serviceIcon(kind?: Backend): Glyph {
+  if (!kind) return "folder";
+  if (kind === "fs") return "fs";
+  return kind === "webdav" || kind === "sftp" || kind === "nfs" ? "webdav" : "s3";
+}
+
 const icons = new Map<string, string>();
 function image(body: string, color: string) {
   return (
@@ -116,20 +126,40 @@ export function Hint(p: { label: string }) {
   );
 }
 
-export function Action(p: { name: Glyph; label: string; press: () => void; id?: string; active?: boolean }) {
+export function Action(p: {
+  name: Glyph;
+  label: string;
+  press: () => void;
+  id?: string;
+  active?: boolean;
+  disabled?: boolean;
+  showLabel?: boolean;
+}) {
   return (
     <View
       role="button"
       testID={p.id}
-      onPress={() => p.press()}
+      onPress={() => {
+        if (!p.disabled) p.press();
+      }}
       tooltip={<Hint label={p.label} />}
       accessibilityLabel={p.label}
-      class="items-center justify-center rounded-lg"
-      style={{ width: 30, height: 30, backgroundColor: p.active ? colors().tint : undefined }}
-      hoverStyle={{ backgroundColor: colors().hover }}
+      accessibilityState={{ disabled: !!p.disabled }}
+      class="flex-row items-center justify-center rounded-lg gap-1.5"
+      style={{
+        width: p.showLabel ? undefined : 30,
+        paddingHorizontal: p.showLabel ? 7 : 0,
+        height: 30,
+        opacity: p.disabled ? 0.4 : 1,
+        backgroundColor: p.active ? colors().tint : undefined,
+      }}
+      hoverStyle={{ backgroundColor: p.disabled ? undefined : colors().hover }}
       activeStyle={{ opacity: 0.65 }}
     >
       <Icon name={p.name} color={p.active ? colors().green : colors().icon} />
+      <If when={p.showLabel}>
+        <Text style={{ color: colors().ink, fontSize: 13 }}>{p.label}</Text>
+      </If>
     </View>
   );
 }

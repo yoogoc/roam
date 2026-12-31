@@ -63,6 +63,38 @@ test("分组折叠和窄栏保留目录，设置可切换协议显示", async ()
   await app.waitUntil(() => !app.windowIds().includes("transfers"));
 });
 
+test("标题栏与侧栏对齐，拖动后收起再展开保留宽度和当前目录", async () => {
+  const app = await preview();
+  await app.waitFor("label:打开 设计稿");
+  const sidebar = () => app.layout("id:sidebar")!.width;
+  const title = () => app.layout("id:tab-title")!;
+  const left = app.layout("id:sidebar-title")!;
+  expect(left.y).toBe(title().y);
+  expect(left.height).toBe(title().height);
+  const tab = app.layout("label:标签 下载")!;
+  expect(tab.y >= title().y && tab.y + tab.height <= title().y + title().height).toBe(true);
+  expect(app.layout("label:新建标签页")!.x < tab.x + tab.width + 60).toBe(true);
+  const initial = sidebar();
+  await app.drag("label:调整侧边栏宽度", { x: 64 });
+  const expanded = sidebar();
+  expect(expanded > initial + 50).toBe(true);
+  expect(title().x >= expanded && title().x <= expanded + 1).toBe(true);
+  await app.press("label:收起侧边栏");
+  expect(sidebar()).toBe(56);
+  expect(app.layout("label:展开侧边栏")?.clipped).toBe(false);
+  await app.press("label:展开侧边栏");
+  expect(sidebar()).toBe(expanded);
+  await app.setViewport(640, 470);
+  expect(title().width >= 400).toBe(true);
+  expect(app.layout("id:filter")?.clipped).toBe(false);
+  await app.setViewport(960, 700);
+  expect(sidebar()).toBe(expanded);
+  await app.drag("label:调整侧边栏宽度", { x: -180 });
+  expect(sidebar()).toBe(208);
+  expect(app.layout("label:收起侧边栏")?.clipped).toBe(false);
+  expect(app.texts()).toContain("本机 / 下载");
+});
+
 test("校验连接表单，不发起远程请求", async () => {
   const app = await preview();
   await app.waitFor("id:add");

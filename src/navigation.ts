@@ -27,8 +27,24 @@ export type Preferences = {
   dense: boolean;
   guides: boolean;
   protocols: boolean;
+  sidebarWidth: number;
+  sidebarCompact: boolean;
 };
-export const defaults: Preferences = { pins: [], dense: false, guides: true, protocols: true };
+export const sidebarSizes = { compact: 56, min: 208, max: 420, browserMin: 400 };
+export const defaults: Preferences = {
+  pins: [],
+  dense: false,
+  guides: true,
+  protocols: true,
+  sidebarWidth: 276,
+  sidebarCompact: false,
+};
+
+export function sidebarWidth(width: number) {
+  return Number.isFinite(width)
+    ? Math.max(sidebarSizes.min, Math.min(sidebarSizes.max, Math.round(width)))
+    : defaults.sidebarWidth;
+}
 
 export type Directory = {
   status: "loading" | "ready" | "error";
@@ -109,7 +125,7 @@ export function createNavigation(sources: Connection[], initial: Place, preferen
   const prefs = signal(preferences);
   const storageOpen = signal(true);
   const pinsOpen = signal(true);
-  const compact = signal(false);
+  const compact = computed(() => prefs().sidebarCompact);
   const expanded = signal(new Set<string>());
   const listings = signal(new Map<string, Directory>());
   const handles = new Map<string, Promise<Storage>>();
@@ -316,6 +332,7 @@ export function createNavigation(sources: Connection[], initial: Place, preferen
     storageOpen,
     pinsOpen,
     compact,
+    toggleSidebar: () => prefs.update((v) => ({ ...v, sidebarCompact: !v.sidebarCompact })),
     navigate,
     toggle,
     pin,

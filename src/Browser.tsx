@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, List, type ListRef, Scroll, type ScrollRef, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
-import { Action, Button, colors, Hint, Icon, size } from "./ui";
+import { Input, TitleBar } from "nsh/base";
+import { Action, Button, colors, Hint, Icon, serviceIcon, size, titleBarHeight } from "./ui";
 import { type Session } from "./session";
 import { droppedPaths } from "./connections";
 import { key, type Entry } from "./navigation";
@@ -20,13 +20,22 @@ type Props = { s: Session };
 function Tabs(props: Props) {
   const s = props.s;
   const width = signal(0);
-  const tabWidth = 156,
+  const preferredWidth = 152,
+    minWidth = 112,
     gap = 4;
+  // Fit whole tabs before scrolling. Measure the strip at its preferred
+  // width so shrinking tabs never feeds back into its own available width.
+  const tabWidth = computed(() => {
+    const room = width();
+    if (!room) return preferredWidth;
+    const count = Math.min(s.tabs().length, Math.max(1, Math.floor((room + gap) / (minWidth + gap))));
+    return Math.min(preferredWidth, Math.floor((room + gap) / count) - gap);
+  });
   let offset = 0,
     strip: ScrollRef | undefined;
   effect(() => {
-    const left = s.index() * (tabWidth + gap),
-      right = left + tabWidth,
+    const left = s.index() * (tabWidth() + gap),
+      right = left + tabWidth(),
       w = width();
     if (!w) return;
     const x = left < offset ? left : right > w + offset ? right - w : offset;
@@ -35,126 +44,161 @@ function Tabs(props: Props) {
     cleanup(() => clearTimeout(timer));
   });
   return (
-    <View
-      class="flex-row items-center px-2 gap-1"
-      style={{ height: 46, backgroundColor: colors().bg, borderBottomWidth: 1, borderColor: colors().line }}
+    <TitleBar
+      testID="tab-title"
+      style={{
+        height: titleBarHeight,
+        backgroundColor: colors().bg,
+        borderBottomWidth: 1,
+        borderColor: colors().line,
+      }}
     >
-      <Scroll
-        horizontal
-        class="flex-1"
-        contentClass="flex-row items-center"
-        contentStyle={{ gap }}
-        onLayout={(e) => width.set(e.bounds.size.width)}
-        onScroll={(e) => (offset = e.offset.x)}
-        ref={(node) => {
-          strip = node;
-        }}
-      >
-        <Each of={s.tabs()} key={(tab) => tab.uid}>
-          {(tab, i) => (
-            <View
-              class="flex-row items-center pl-3 rounded-lg"
-              style={{
-                height: 33,
-                width: tabWidth,
-                flexShrink: 0,
-                backgroundColor: s.index() === i() ? colors().surface : undefined,
-              }}
-              hoverStyle={{ backgroundColor: colors().hover }}
-            >
+      <View class="flex-row flex-1 items-center px-3 gap-1.5">
+        <If when={s.n.compact()}>
+          <Action name="reveal" label="展开侧边栏" press={s.n.toggleSidebar} />
+        </If>
+        <Scroll
+          horizontal
+          testID="tabs"
+          style={{ width: s.tabs().length * (preferredWidth + gap) - gap, flexShrink: 1, height: 36 }}
+          contentClass="flex-row items-center"
+          contentStyle={{ gap }}
+          onLayout={(e) => width.set(e.bounds.size.width)}
+          onScroll={(e) => (offset = e.offset.x)}
+          ref={(node) => {
+            strip = node;
+          }}
+        >
+          <Each of={s.tabs()} key={(tab) => tab.uid}>
+            {(tab, i) => (
               <View
-                role="button"
-                class="flex-row items-center gap-2 flex-1 h-full"
-                accessibilityLabel={"标签 " + s.title(tab().place)}
-                accessibilityState={{ selected: s.index() === i() }}
-                onPress={() => s.show(i())}
-                tooltip={<Hint label={(s.n.source(tab().place)?.name ?? "") + " / " + tab().place.path} />}
+                class="group flex-row items-center rounded-lg"
+                style={{
+                  height: 36,
+                  width: tabWidth(),
+                  paddingLeft: tabWidth() < 132 ? 6 : 10,
+                  flexShrink: 0,
+                  borderWidth: 1,
+                  borderColor: s.index() === i() ? colors().line : "transparent",
+                  backgroundColor: s.index() === i() ? colors().surface : undefined,
+                }}
+                hoverStyle={{ backgroundColor: s.index() === i() ? colors().surface : colors().hover }}
               >
-                <Icon name="folder" size={15} color={s.index() === i() ? colors().green : colors().folder} />
-                <Text
-                  style={{
-                    flex: 1,
-                    numberOfLines: 1,
-                    fontSize: 13,
-                    color: s.index() === i() ? colors().green : colors().muted,
-                    fontWeight: 550,
-                  }}
+                <View
+                  role="button"
+                  class="flex-row items-center gap-2 flex-1 h-full"
+                  accessibilityLabel={"标签 " + s.title(tab().place)}
+                  accessibilityState={{ selected: s.index() === i() }}
+                  onPress={() => s.show(i())}
+                  tooltip={<Hint label={(s.n.source(tab().place)?.name ?? "") + " / " + tab().place.path} />}
                 >
-                  {s.title(tab().place)}
-                </Text>
+                  <Icon
+                    name={tab().place.path ? "folder" : serviceIcon(s.n.source(tab().place)?.kind)}
+                    size={15}
+                    color={s.index() === i() ? colors().green : colors().icon}
+                  />
+                  <Text
+                    style={{
+                      flex: 1,
+                      numberOfLines: 1,
+                      fontSize: 13,
+                      color: s.index() === i() ? colors().green : colors().muted,
+                      fontWeight: 550,
+                    }}
+                  >
+                    {s.title(tab().place)}
+                  </Text>
+                </View>
+                <View class={s.index() === i() ? "" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}>
+                  <Action label={"关闭标签 " + s.title(tab().place)} name="close" press={() => void s.closeTab(i())} />
+                </View>
               </View>
-              <Action label={"关闭标签 " + s.title(tab().place)} name="close" press={() => void s.closeTab(i())} />
-            </View>
-          )}
-        </Each>
-      </Scroll>
-      <Action name="plus" label="新建标签页" press={() => s.newTab()} />
-      <Action name="eye" label="预览" active={s.tab().preview} press={() => void s.command("preview")} />
-    </View>
+            )}
+          </Each>
+        </Scroll>
+        <Action name="plus" label="新建标签页" press={() => s.newTab()} />
+        <View class="flex-1" style={{ minWidth: 24 }} />
+        <Action name="eye" label="预览" active={s.tab().preview} press={() => void s.command("preview")} />
+      </View>
+    </TitleBar>
   );
+}
+
+function Divider() {
+  return <View class="mx-1" style={{ height: 16, width: 1, backgroundColor: colors().line }} />;
 }
 
 function Toolbar(props: Props) {
   const s = props.s;
   const n = s.n;
-  const crumbs = computed(() => {
-    const here = n.current(),
-      rows = [{ label: n.source(here)?.name ?? "", path: "" }];
-    let path = "";
-    for (const name of here.path.split("/").filter(Boolean)) {
-      path += name + "/";
-      rows.push({ path, label: name });
-    }
-    return rows;
-  });
-  const path = () =>
-    crumbs()
-      .map((c) => c.label)
-      .join(" / ");
+  const wide = signal(false);
+  const source = computed(() => n.source(n.current()));
+  const path = computed(() => [source()?.name ?? "", ...n.current().path.split("/").filter(Boolean)].join(" / "));
   return (
-    <View class="gap-2 p-2" style={{ borderBottomWidth: 1, borderColor: colors().line }}>
-      <View class="flex-row items-center">
-        <Action label="后退" name="back" press={() => void s.command("back")} />
-        <Action label="前进" name="next" press={() => void s.command("forward")} />
-        <Action label="上一级" name="up" press={() => void s.command("up")} />
+    <View
+      class="px-3"
+      onLayout={(e) => wide.set(e.bounds.size.width >= 630)}
+      style={{ borderBottomWidth: 1, borderColor: colors().line }}
+    >
+      <View class="flex-row items-center" style={{ height: 43 }}>
+        <Action label="后退" name="left" disabled={!s.tab().past.length} press={() => void s.command("back")} />
+        <Action label="前进" name="right" disabled={!s.tab().future.length} press={() => void s.command("forward")} />
+        <Action label="上一级" name="up" disabled={!n.current().path} press={() => void s.command("up")} />
         <View
           role="button"
-          class="flex-1 mx-1 px-2 rounded-lg justify-center"
+          class="flex-row items-center flex-1 mx-1 px-2 gap-2 rounded-lg"
           accessibilityLabel="前往目录"
-          style={{ height: 32, backgroundColor: colors().bg }}
+          style={{ height: 31, backgroundColor: colors().bg }}
+          hoverStyle={{ backgroundColor: colors().hover }}
           tooltip={<Hint label="输入路径或选择上级目录" />}
           onPress={() => s.panel.set("location")}
         >
+          <Icon name={serviceIcon(source()?.kind)} size={16} color={colors().green} />
           <Text
             testID="path"
             style={{
               color: colors().ink,
-              fontSize: 14,
-              fontWeight: 550,
+              flexShrink: 1,
+              fontSize: 13,
+              fontWeight: 500,
               numberOfLines: 1,
               textOverflow: "ellipsis-middle",
             }}
           >
             {path()}
           </Text>
+          <Icon name="down" size={13} color={colors().muted} />
         </View>
         <Action label="刷新" name="refresh" press={() => void s.refresh()} />
       </View>
-      <View class="flex-row items-center gap-1">
-        <Action name="addfolder" label="新建文件夹" press={() => void s.command("mkdir")} />
-        <Action name="upload" label="上传" press={() => s.panel.set("upload")} />
-        <Action name="download" label="下载" press={() => void s.command("download")} />
+      <View class="flex-row items-center gap-0.5" style={{ height: 46 }}>
+        <Action name="addfolder" label="新建文件夹" showLabel={wide()} press={() => void s.command("mkdir")} />
+        <Divider />
+        <Action name="upload" label="上传" showLabel={wide()} press={() => s.panel.set("upload")} />
+        <Action name="download" label="下载" showLabel={wide()} press={() => void s.command("download")} />
         <Action name="paste" label="粘贴" active={!!s.clipboard()} press={() => void s.command("paste")} />
+        <Divider />
         <Action name="hidden" label="显示隐藏文件" active={s.tab().hidden} press={() => void s.command("hidden")} />
         <View class="flex-1" />
-        <Input
-          ref={(node) => s.filterFocus.set(() => node.focus())}
-          testID="filter"
-          style={{ ...inputStyle(), width: "39%", maxWidth: 260 }}
-          placeholder="筛选当前目录"
-          value={s.tab().filter}
-          onChange={(e) => s.filter(e.value)}
-        />
+        <View class="justify-center" style={{ width: "39%", maxWidth: 205 }}>
+          <Input
+            ref={(node) => s.filterFocus.set(() => node.focus())}
+            testID="filter"
+            style={{
+              ...inputStyle(),
+              height: 29,
+              fontSize: 12,
+              paddingLeft: 30,
+              backgroundColor: colors().bg,
+            }}
+            placeholder="筛选当前目录"
+            value={s.tab().filter}
+            onChange={(e) => s.filter(e.value)}
+          />
+          <View class="absolute left-2" style={{ pointerEvents: "none" }}>
+            <Icon name="search" size={15} color={colors().muted} />
+          </View>
+        </View>
       </View>
     </View>
   );
